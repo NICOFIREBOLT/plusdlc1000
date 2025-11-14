@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Painel — Transformar Texto em Tabela</title>
+<style>
+  :root{
+    --bgTop:#e7f5ff;
+    --bgBottom:#cfe9ff;
+    --panel:#ffffff;
+    --ink:#0b1b2a;
+    --muted:#496581;
+    --border:#d8e7ff;
+    --card:#f6fbff;
+    --accent:#ffd84d;
+    --accent2:#ffea8a;
+  }
+  *{
+    box-sizing:border-box;
+    font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  }
+  body{
+    margin:0;
+    min-height:100vh;
+    background:linear-gradient(180deg,var(--bgTop),var(--bgBottom));
+    color:var(--ink);
+    display:flex;
+    justify-content:center;
+    padding:16px;
+  }
+  .wrap{
+    width:100%;
+    max-width:1100px;
+  }
+  .panel{
+    background:var(--panel);
+    border-radius:16px;
+    box-shadow:0 12px 30px rgba(11,27,42,0.08);
+    padding:20px;
+    border:1px solid var(--border);
+  }
+  h1{
+    margin:0 0 6px;
+    font-size:1.3rem;
+  }
+  .subtitle{
+    font-size:0.85rem;
+    color:var(--muted);
+    margin-bottom:12px;
+  }
+  textarea{
+    width:100%;
+    min-height:180px;
+    resize:vertical;
+    border-radius:12px;
+    padding:10px 12px;
+    border:1px solid var(--border);
+    background:var(--card);
+    font-family:monospace;
+    font-size:0.9rem;
+  }
+  textarea:focus{
+    outline:none;
+    border-color:#4dabf7;
+    box-shadow:0 0 0 1px rgba(77,171,247,0.5);
+  }
+  .toolbar{
+    margin-top:10px;
+    display:flex;
+    flex-wrap:wrap;
+    gap:8px;
+  }
+  button{
+    border:none;
+    border-radius:999px;
+    padding:8px 14px;
+    font-size:0.85rem;
+    cursor:pointer;
+    display:inline-flex;
+    align-items:center;
+    gap:6px;
+  }
+  .btn-main{
+    background:linear-gradient(135deg,var(--accent),var(--accent2));
+    color:#4a3200;
+    font-weight:600;
+  }
+  .btn-ghost{
+    background:transparent;
+    border:1px solid var(--border);
+    color:var(--muted);
+  }
+  .btn-main:active,
+  .btn-ghost:active{
+    transform:translateY(1px);
+  }
+  .status{
+    font-size:0.8rem;
+    color:var(--muted);
+    margin-top:6px;
+  }
+  .table-wrap{
+    margin-top:18px;
+    background:var(--panel);
+    border-radius:14px;
+    border:1px solid var(--border);
+    padding:10px;
+    max-height:60vh;
+    overflow:auto;
+  }
+  table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:0.85rem;
+  }
+  th,td{
+    border:1px solid #dde6f5;
+    padding:6px 8px;
+    min-width:70px;
+  }
+  th{
+    background:#f0f5ff;
+    font-weight:600;
+    text-align:left;
+  }
+  td{
+    background:#ffffff;
+  }
+  td[contenteditable="true"]{
+    cursor:text;
+  }
+  tr:nth-child(even) td{
+    background:#fbfdff;
+  }
+  .hint{
+    font-size:0.78rem;
+    color:var(--muted);
+    margin-bottom:4px;
+  }
+  .no-data{
+    font-size:0.85rem;
+    color:var(--muted);
+    text-align:center;
+    padding:10px 0;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="panel">
+    <h1>Conversor de Texto → Tabela</h1>
+    <div class="subtitle">
+      Cole qualquer coisa (CTRL+V: tabela de PDF, formulário, planilha, OCR, texto com colunas...).
+      O painel tenta identificar colunas e monta uma tabela <b>editável</b> abaixo.
+    </div>
+
+    <div class="hint">
+      Dica: colar dados com separador por tabulação, ponto e vírgula, vírgula, barra vertical (|) ou com vários espaços entre as colunas.
+    </div>
+
+    <textarea id="inputArea" placeholder="Cole aqui o texto copiado..."></textarea>
+
+    <div class="toolbar">
+      <button class="btn-main" id="btnGerar">⚙️ Gerar tabela</button>
+      <button class="btn-ghost" id="btnLimpar">🧹 Limpar tudo</button>
+      <button class="btn-ghost" id="btnCopiarCsv">📋 Copiar como CSV</button>
+    </div>
+
+    <div class="status" id="statusMsg">
+      Aguardando texto… Cole algo e clique em “Gerar tabela”.
+    </div>
+
+    <div class="table-wrap" id="tableWrap">
+      <div class="no-data">Nenhuma tabela gerada ainda.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+function detectarDelimitador(linhas){
+  const candidatos = ["\t",";","|",","];
+  const contadores = { "\t":0,";":0,"|":0,",":0 };
+
+  linhas.forEach(linha=>{
+    candidatos.forEach(del=>{
+      const ocorrencias = (linha.split(del).length-1);
+      contadores[del]+=ocorrencias;
+    });
+  });
+
+  let melhor=null;
+  let max=0;
+  for(const del of candidatos){
+    if(contadores[del]>max){
+      max = contadores[del];
+      melhor = del;
+    }
+  }
+  return max>0 ? melhor : null;
+}
+
+function dividirLinha(linha, delimitador){
+  linha = linha.trim();
+  if(!linha) return [];
+
+  // Se já temos um delimitador claro (tab, ;, |, ,)
+  if(delimitador){
+    return linha.split(delimitador).map(c=>c.trim());
+  }
+
+  // Se não tem delimitador, tenta por múltiplos espaços
+  let partes = linha.split(/\s{2,}/).map(c=>c.trim()).filter(c=>c!== "");
+  if(partes.length>1) return partes;
+
+  // Último fallback: separa por espaço simples (mas mantém junto números com vírgula/ponto)
+  return linha.split(/\s+/).map(c=>c.trim());
+}
+
+function gerarTabela(){
+  const input = document.getElementById("inputArea").value;
+  const status = document.getElementById("statusMsg");
+  const wrap = document.getElementById("tableWrap");
+
+  if(!input.trim()){
+    status.textContent = "Nenhum texto encontrado. Cole algo primeiro.";
+    wrap.innerHTML = '<div class="no-data">Cole algum texto acima e clique em “Gerar tabela”.</div>';
+    return;
+  }
+
+  const linhas = input.split(/\r?\n/).filter(l=>l.trim()!=="");
+  if(linhas.length===0){
+    status.textContent = "O texto contém apenas linhas em branco.";
+    wrap.innerHTML = '<div class="no-data">Nada para transformar.</div>';
+    return;
+  }
+
+  const delimitador = detectarDelimitador(linhas);
+  let infoDelim = "Delimitador detectado: ";
+  if(delimitador==="\t") infoDelim += "TAB";
+  else if(delimitador===";") infoDelim += "ponto e vírgula (;)";
+  else if(delimitador===",") infoDelim += "vírgula (,)";
+  else if(delimitador==="|") infoDelim += "barra vertical (|)";
+  else infoDelim = "Nenhum delimitador forte detectado. Usando múltiplos espaços ou espaços simples como coluna.";
+
+  const linhasProcessadas = linhas.map(l=>dividirLinha(l, delimitador));
+  const maxCols = Math.max(...linhasProcessadas.map(l=>l.length));
+
+  const table = document.createElement("table");
+
+  // Cria um cabeçalho genérico (Col1, Col2, ...)
+  const thead = document.createElement("thead");
+  const trHead = document.createElement("tr");
+  for(let i=0;i<maxCols;i++){
+    const th = document.createElement("th");
+    th.textContent = "Col " + (i+1);
+    trHead.appendChild(th);
+  }
+  thead.appendChild(trHead);
+  table.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  linhasProcessadas.forEach(cols=>{
+    const tr = document.createElement("tr");
+    for(let i=0;i<maxCols;i++){
+      const td = document.createElement("td");
+      td.contentEditable = "true";
+      td.textContent = cols[i]!==undefined ? cols[i] : "";
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+
+  wrap.innerHTML = "";
+  wrap.appendChild(table);
+
+  status.textContent = `${linhas.length} linha(s) processadas. ${infoDelim}`;
+}
+
+// Copiar a tabela como CSV
+function copiarComoCSV(){
+  const wrap = document.getElementById("tableWrap");
+  const status = document.getElementById("statusMsg");
+  const table = wrap.querySelector("table");
+  if(!table){
+    status.textContent = "Não há tabela para copiar. Gere uma tabela primeiro.";
+    return;
+  }
+
+  let linhasCSV = [];
+  const rows = table.querySelectorAll("tr");
+  rows.forEach((tr, idx)=>{
+    const cells = tr.querySelectorAll("th,td");
+    let linha = [];
+    cells.forEach(td=>{
+      let txt = td.textContent.replace(/"/g,'""');
+      // Se tiver vírgula, ponto e vírgula ou aspas, envolve em aspas
+      if(/[";,]/.test(txt)){
+        txt = `"${txt}"`;
+      }
+      linha.push(txt);
+    });
+    linhasCSV.push(linha.join(";")); // separador ; (padrão PT-BR)
+  });
+
+  const csv = linhasCSV.join("\n");
+  navigator.clipboard.writeText(csv).then(()=>{
+    status.textContent = "CSV copiado para a área de transferência (separado por ponto e vírgula).";
+  }).catch(()=>{
+    status.textContent = "Não foi possível copiar automaticamente. Talvez seu navegador não permita.";
+  });
+}
+
+function limparTudo(){
+  document.getElementById("inputArea").value = "";
+  document.getElementById("tableWrap").innerHTML =
+    '<div class="no-data">Nenhuma tabela gerada ainda.</div>';
+  document.getElementById("statusMsg").textContent =
+    "Painel limpo. Cole algo e clique em “Gerar tabela”.";
+}
+
+document.getElementById("btnGerar").addEventListener("click", gerarTabela);
+document.getElementById("btnLimpar").addEventListener("click", limparTudo);
+document.getElementById("btnCopiarCsv").addEventListener("click", copiarComoCSV);
+
+// Atalho: Ctrl+Enter dentro da área gera a tabela
+document.getElementById("inputArea").addEventListener("keydown", function(e){
+  if(e.ctrlKey && e.key==="Enter"){
+    e.preventDefault();
+    gerarTabela();
+  }
+});
+</script>
+</body>
+</html>
